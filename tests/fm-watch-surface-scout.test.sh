@@ -197,6 +197,18 @@ test_defect2_hb_marks_too_early() {
     fail "DEFECT 2: .hb-surfaced-miss was NOT set by heartbeat"
   fi
 
+  # Phase A's heartbeat wake landed in the durable wake queue and this test
+  # never drains it - but a real firstmate session always runs
+  # bin/fm-wake-drain.sh as its very first action on every wake-handling turn
+  # (AGENTS.md section 8). With the queue still holding that undrained record,
+  # the NEXT watcher process to start finds no on-disk recovery marker but a
+  # non-empty queue (_fm_recovery_marker_arm_check's own explicit case for
+  # this) and correctly treats that as unconsumed durable work needing one
+  # mandatory "check: rearm-resurface" pass - independent of, and on top of,
+  # the heartbeat-marker dedup this test is actually about. Draining here
+  # mirrors what a real session does and isolates the dedup this test targets.
+  FM_STATE_OVERRIDE="$state" "$DRAIN" >/dev/null 2>&1 || true
+
   # Phase B: the marker was set, so a second heartbeat correctly suppresses
   # the already-surfaced status (no change since Phase A).
   sig=$(seen_sig "$state/miss.status"); printf '%s' "$sig" > "$state/.seen-miss_status"
@@ -207,7 +219,7 @@ test_defect2_hb_marks_too_early() {
 
   if ! wait_live "$pid" 30; then
     wait "$pid" || true
-    fail "DEFECT 2: second heartbeat re-fired for an already-surfaced status (should absorb)"
+    fail "DEFECT 2: second heartbeat re-fired for an already-surfaced status (should absorb): $(cat "$out")"
   fi
   reap "$pid"
   pass "DEFECT 2 FIXED: heartbeat carries per-task identity; already-surfaced statuses correctly suppressed"

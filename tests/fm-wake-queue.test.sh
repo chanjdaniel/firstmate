@@ -319,7 +319,7 @@ SH
 }
 
 test_enrichment_preserves_all_unread_lines_and_status_file_failures() {
-  local dir state out i raw_count expected
+  local dir state out i raw_count expected found out_line
   dir=$(make_case complete-enrichment)
   state="$dir/state"
   out="$dir/drain.out"
@@ -345,9 +345,18 @@ test_enrichment_preserves_all_unread_lines_and_status_file_failures() {
   raw_count=$(awk -F '\t' 'NF == 5 { count++ } END { print count + 0 }' "$out")
   [ "$raw_count" -eq 13 ] || fail "missing, unreadable, malformed, empty, or oversized status input hid a raw row"
 
+  # A plain `grep -Fx` on this ~20KB single-line pattern crashes BSD grep
+  # (macOS's stock /usr/bin/grep, "out of memory") even though the pattern is
+  # nowhere near a real memory ceiling; read $out line by line in bash instead
+  # so this check does not depend on which grep the machine ships.
   expected="wake annotation: latest wake-EVENT observed at drain, not current state: huge.status: $(cat "$state/huge.status")"
-  grep -Fx "$expected" "$out" >/dev/null \
-    || fail "the oversized unread status line was truncated or omitted"
+  found=no
+  while IFS= read -r out_line || [ -n "$out_line" ]; do
+    [ "$out_line" = "$expected" ] || continue
+    found=yes
+    break
+  done < "$out"
+  [ "$found" = yes ] || fail "the oversized unread status line was truncated or omitted"
   i=1
   while [ "$i" -le 8 ]; do
     expected="wake annotation: latest wake-EVENT observed at drain, not current state: many-$i.status: $(cat "$state/many-$i.status")"
