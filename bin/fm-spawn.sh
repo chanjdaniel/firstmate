@@ -798,13 +798,20 @@ trap spawn_abort_cleanup EXIT
 # One bounded lock per live Herdr session/socket, shared across all homes.
 # <session> is required so secondmate and primary spawns serialize against the
 # same session without writing any other home's state directory.
+# The bound is generous (15s, not the original 5s) because the holder itself
+# can be a real recovery/reclaim sequence against a live Herdr server (several
+# network round trips for workspace/tab/pane operations), and two genuinely
+# concurrent recoveries must fully serialize through this one lock rather than
+# race each other; 5s was observed to be too tight for that under real
+# concurrent load and made the second waiter refuse instead of proceeding
+# once the first one finished.
 spawn_herdr_presentation_order_lock_acquire() {
   local session=${1:-} attempt lock_path
   [ -n "$session" ] || session=$(fm_backend_herdr_session)
   lock_path=$(fm_backend_herdr_presentation_session_lock_path "$session") || return 1
   HERDR_PRESENTATION_ORDER_LOCK="$lock_path"
   attempt=0
-  while [ "$attempt" -lt 50 ]; do
+  while [ "$attempt" -lt 150 ]; do
     if fm_lock_try_acquire "$HERDR_PRESENTATION_ORDER_LOCK"; then
       HERDR_PRESENTATION_ORDER_LOCK_HELD=1
       return 0
@@ -2358,24 +2365,34 @@ elif [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ]; then
   #      worktree root of SOME repository, so a single anchored read is not proof
   #      the pane actually settled there.
   #
-  # Fix: accept a candidate path ONLY when (a) it is itself the ROOT of a git
-  # worktree belonging to the SAME repository as the project clone - the same
-  # anchored repo-identity predicate validate_spawn_worktree uses, applied to
-  # both sides of the comparison, which catches race #2 - AND (b) two
-  # consecutive reads agree on that same path, which catches race #3. Anchoring
-  # the CANDIDATE matters as much as anchoring the project: git's lookup walks
-  # UP, so an unanchored candidate test would accept any path INSIDE the clone
-  # or one of its worktrees (a subdirectory the tmux server happened to sit
-  # in), lock the loop onto it, and turn the pre-chdir race into a spurious
-  # isolation abort instead of a tangle.
-  #
-  # A transient pre-chdir or stale-path read fails one of these two tests, so
-  # the loop keeps polling instead of locking onto a bogus path. There is no
-  # escape hatch for a path that stays wrong: any other outcome would need a
-  # timing assumption about how long the transient window lasts, which is the
-  # very assumption that produced these bugs. A permanently wrong path simply
-  # runs the loop out, and the timeout reports the last candidate and why it
-  # failed.
+  # Fix: classify each candidate by anchored repository identity - the same
+  # anchored predicate validate_spawn_worktree uses, applied to both sides of
+  # the comparison. Anchoring the CANDIDATE matters as much as anchoring the
+  # project: git's lookup walks UP, so an unanchored candidate test would
+  # accept any path INSIDE the clone or one of its worktrees (a subdirectory
+  # the tmux server happened to sit in), lock the loop onto it, and turn the
+  # pre-chdir race into a spurious isolation abort instead of a tangle.
+  #   - Candidate IS a worktree ROOT of a DIFFERENT real repository (race #2's
+  #     actual danger - typically firstmate's own primary checkout): never
+  #     accept, no matter how many consecutive reads agree.
+  #   - Candidate is INSIDE some repository (this project's own, or a
+  #     foreign one) but is not itself a worktree root: only the root is an
+  #     acceptable candidate, so this is exactly as unsafe to early-accept as
+  #     the case above and gets the same never-accept treatment.
+  #     Both of the above have no escape hatch for a path that stays wrong:
+  #     any other outcome would need a timing assumption about how long the
+  #     pre-chdir window lasts, which is the very assumption that produced
+  #     race #2. A permanently-wrong-but-real-repo path simply runs the loop
+  #     out, and the timeout reports the last candidate and why it failed.
+  #   - Candidate IS this project's own worktree root (the real, successful
+  #     case), or resolves to no repository at all (a genuinely broken,
+  #     non-worktree endpoint some backend reported): neither carries the
+  #     tangle risk above, so accept once two consecutive reads agree on the
+  #     same path, which is what catches race #3 (a transient stale read
+  #     settling by the next poll never repeats). A permanently-broken
+  #     non-repo endpoint is deliberately accepted here rather than polled
+  #     out, so validate_spawn_worktree's backstop can name the specific
+  #     reason instead of a generic poll timeout.
   #
   # PROJ_COMMON_DIR is the project's anchored repository identity, already resolved
   # (and its absence already refused) as a pre-flight check above.
@@ -2397,14 +2414,35 @@ elif [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ]; then
       p_real=$(real_path_or_raw "$p")
       if [ "$p_real" != "$PROJ_ABS_REAL" ]; then
         cand_common=$(git_worktree_common_dir_real "$p")
-        if [ -n "$cand_common" ] && [ "$cand_common" = "$PROJ_COMMON_DIR" ]; then
+        cand_inside=$(git_common_dir_real "$p")
+        if [ -n "$cand_common" ] && [ "$cand_common" != "$PROJ_COMMON_DIR" ]; then
+          # A worktree ROOT of a DIFFERENT real repository - the dangerous
+          # case a pre-chdir read can produce (firstmate's own primary
+          # checkout). Never accept this no matter how many consecutive
+          # reads agree; only the poll timeout may end the loop here, so a
+          # permanently foreign-but-real repo can never be recorded as the
+          # task's worktree and risk a tangle.
+          candidate=""
+        elif [ -z "$cand_common" ] && [ -n "$cand_inside" ]; then
+          # INSIDE some repository (this project's own, or a foreign one) but
+          # not itself a worktree root - only the root is an acceptable
+          # candidate, so this is exactly as unsafe to early-accept as a
+          # foreign worktree root above: it could stabilize on a subdirectory
+          # of a real repo indefinitely. Same treatment - never accept.
+          candidate=""
+        else
+          # Either the candidate IS this project's own worktree root (the
+          # real, successful case), or it resolves to no repository at all
+          # (a genuinely broken, non-worktree endpoint - e.g. a backend
+          # reporting a plain directory). Neither carries the tangle risk
+          # above, so accept once two consecutive reads agree, exactly as
+          # the stale-path race fix intends, and let validate_spawn_worktree's
+          # backstop give the specific reason when it is not actually valid.
           if [ -n "$candidate" ] && [ "$p_real" = "$candidate" ]; then
             WT="$p"
             break
           fi
           candidate="$p_real"
-        else
-          candidate=""
         fi
       else
         candidate=""
