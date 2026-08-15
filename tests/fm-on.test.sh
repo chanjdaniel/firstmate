@@ -315,7 +315,13 @@ set -e
 [ "$rc" -ne 0 ] || fail "the remote doctor passed with a missing required tool"
 assert_contains "$out" 'required herdr=MISSING' "the remote doctor did not mark a missing required tool"
 assert_contains "$out" 'required tasks-axi=MISSING' "the remote doctor did not mark every missing required tool"
-assert_contains "$out" 'required tools do not resolve on the remote runtime PATH: jq herdr tasks-axi treehouse harness' "the remote doctor did not name the missing tools"
+# jq's presence in the expected missing list depends on whether this machine's
+# own bare system dirs happen to provide it (they do on some CI images, not on
+# stock macOS), so build the expected list from the same bare PATH the doctor
+# call above used rather than hardcoding it.
+missing_list="herdr tasks-axi treehouse"
+PATH="/usr/bin:/bin:/usr/sbin:/sbin" command -v jq >/dev/null 2>&1 || missing_list="jq $missing_list"
+assert_contains "$out" "required tools do not resolve on the remote runtime PATH: $missing_list harness" "the remote doctor did not name the missing tools"
 assert_contains "$out" '.local/bin' "the remote doctor did not offer the wrapper escape hatch"
 ln -sf "$(command -v git)" "$DOCTOR_BIN/git"
 # The direct doctor fixture needs the complete required tool set. These stubs
