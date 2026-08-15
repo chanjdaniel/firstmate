@@ -302,9 +302,21 @@ JS
 }
 
 test_pi_compat_missing_adapter_exports() {
-  local fixture out status
+  local fixture out status ts_probe
   if ! command -v node >/dev/null 2>&1; then
     echo "skip: node not found for Pi calm missing-adapter-export test"
+    return 0
+  fi
+  # This is the one test in this file that imports a raw .ts file without a
+  # real installed pi package to gate it (every other .ts import here only
+  # runs once @earendil-works/pi-coding-agent actually resolves), so it is the
+  # only place that needs its own direct native-TypeScript-import probe. Older
+  # Node (pre-22.6, no --experimental-strip-types) rejects the .ts extension
+  # outright; skip rather than fail on a Node that cannot do this at all.
+  ts_probe="$TMP_ROOT/ts-import-probe.ts"
+  printf 'export const x: number = 1;\n' > "$ts_probe"
+  if ! node --input-type=module -e "await import(\"$ts_probe\")" >/dev/null 2>&1; then
+    echo "skip: installed node cannot natively import TypeScript for the Pi calm missing-adapter-export test"
     return 0
   fi
 

@@ -142,12 +142,22 @@ make_spawn_fakebin() {
 #!/usr/bin/env bash
 set -u
 case "$*" in
-  *"#{pane_current_path}"*) printf '%s\n' "${FM_FAKE_PANE_PATH:-}"; exit 0 ;;
+  *"#{pane_current_path}"*)
+    # The window-id-verified query asks for '#{window_id} #{pane_current_path}'
+    # in one call and expects "<id> <path>" back; new-window (below) always
+    # answers @fakewid, so echo that same id here to satisfy the match.
+    case "$*" in
+      *"#{window_id}"*) printf '@fakewid %s\n' "${FM_FAKE_PANE_PATH:-}" ;;
+      *) printf '%s\n' "${FM_FAKE_PANE_PATH:-}" ;;
+    esac
+    exit 0
+    ;;
 esac
 case "${1:-}" in
   display-message) printf 'firstmate\n'; exit 0 ;;
   list-windows) exit 0 ;;
-  has-session|new-session|new-window|send-keys|set-window-option) exit 0 ;;
+  has-session|new-session|send-keys|set-window-option) exit 0 ;;
+  new-window) printf '@fakewid\n'; exit 0 ;;
 esac
 exit 0
 SH

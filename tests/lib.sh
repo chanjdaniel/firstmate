@@ -68,6 +68,21 @@ fm_test_default_base_path() {
       *) base="$base:$dir" ;;
     esac
   done
+  # python3 needs its own check beyond plain command -v: the bare system dirs
+  # provide a python3 on macOS (/usr/bin/python3), but it can be old enough
+  # (3.9, no tomllib) that anything needing tomllib fails even though a tool
+  # named python3 nominally resolved. Only substitute a different python3 dir
+  # when the one bare system dirs would find cannot import tomllib.
+  if ! PATH="$base" python3 -c 'import tomllib' >/dev/null 2>&1; then
+    resolved=$(command -v python3 2>/dev/null) || resolved=
+    if [ -n "$resolved" ] && "$resolved" -c 'import tomllib' >/dev/null 2>&1; then
+      dir=$(dirname "$resolved")
+      case ":$base:" in
+        *":$dir:"*) ;;
+        *) base="$dir:$base" ;;
+      esac
+    fi
+  fi
   printf '%s' "$base"
 }
 

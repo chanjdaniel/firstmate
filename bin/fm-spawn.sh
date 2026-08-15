@@ -2861,7 +2861,16 @@ preserve_relaunch_meta() {
   if [ "$SPAWN_CONTROL_PARENT" = 1 ] && [ -n "${FM_CONTROL_RELAUNCH_TX:-}" ]; then
     echo "control_relaunch_tx=$FM_CONTROL_RELAUNCH_TX"
   fi
-} > "$SPAWN_META_PATH"
+} > "$SPAWN_META_PATH" || {
+  # A failed redirect on a `{ ...; } > file` compound command is NOT caught by
+  # set -e (a long-standing bash quirk: the redirection setup failure does not
+  # propagate as the compound command's exit status under errexit), so this
+  # must be checked explicitly or a metadata write failure (e.g. the target
+  # path already exists as a directory) would be silently swallowed and the
+  # spawn would report success with no metadata ever recorded.
+  echo "error: could not write task metadata to $SPAWN_META_PATH" >&2
+  exit 1
+}
 if [ "$RELAUNCH" -eq 1 ]; then
   SPAWN_META_PUBLISH_STARTED=1
   mv -f "$SPAWN_META_TMP" "$STATE/$ID.meta"
