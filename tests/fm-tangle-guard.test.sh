@@ -18,17 +18,18 @@ set -u
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-# shellcheck source=bin/fm-tangle-lib.sh
+# shellcheck source=/dev/null
 . "$ROOT/bin/fm-tangle-lib.sh"
 
 TMP_ROOT=$(fm_test_tmproot fm-tangle-guard)
 fm_git_identity fmtest fmtest@example.invalid
 
-# A fresh git repo on `main` with one commit. Echoes its path.
+# A fresh git repo on `main` with one commit and a local origin. Echoes its path.
 make_repo() {
   local dir=$1
   git init -q -b main "$dir"
   git -C "$dir" commit -q --allow-empty -m init
+  fm_git_add_origin "$dir" "$dir.origin.git"
   printf '%s\n' "$dir"
 }
 
@@ -127,7 +128,7 @@ test_brief_assertion_precedes_branch() {
   local home brief iso br
   home="$TMP_ROOT/brief-home"
   mkdir -p "$home/data"
-  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" tangle-brief-cc3 alpha >/dev/null 2>&1
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" tangle-brief-cc3 alpha --mode no-mistakes >/dev/null 2>&1
   brief="$home/data/tangle-brief-cc3/brief.md"
   assert_present "$brief" "brief was not scaffolded"
   assert_grep "blocked: launched in primary checkout, not an isolated worktree" "$brief" \
@@ -194,7 +195,7 @@ run_spawn() {
     FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$pane" TMUX="fake,1,0" \
     FM_SPAWN_WORKTREE_TIMEOUT=3 \
     PATH="$fakebin:$PATH" \
-    "$ROOT/bin/fm-spawn.sh" "$id" "$proj" codex 2>&1
+    "$ROOT/bin/fm-spawn.sh" "$id" "$proj" codex --mode no-mistakes --yolo off 2>&1
 }
 
 test_spawn_isolation_abort() {
@@ -300,7 +301,7 @@ run_spawn_record() {
     FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$pane" TMUX="fake,1,0" \
     FM_TMUX_REC="$rec" \
     PATH="$fakebin:$PATH" \
-    "$ROOT/bin/fm-spawn.sh" "$id" "$proj" codex 2>&1
+    "$ROOT/bin/fm-spawn.sh" "$id" "$proj" codex --mode no-mistakes --yolo off 2>&1
 }
 
 test_spawn_tmux_window_construction() {
@@ -432,7 +433,7 @@ test_spawn_empty_wid_abort() {
     FM_PROJECTS_OVERRIDE="$home/projects" FM_CONFIG_OVERRIDE="$home/config" \
     FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$wt" TMUX="fake,1,0" FM_TMUX_REC="$rec" \
     PATH="$fakebin:$PATH" \
-    "$ROOT/bin/fm-spawn.sh" ew-abort-hh8 "$proj" codex 2>&1); status=$?
+    "$ROOT/bin/fm-spawn.sh" ew-abort-hh8 "$proj" codex --mode no-mistakes --yolo off 2>&1); status=$?
   expect_code 1 "$status" "spawn with empty WID should abort"
   assert_contains "$out" "tmux did not return a window id" "empty-WID spawn did not report the clear error"
   assert_absent "$home/state/ew-abort-hh8.meta" "aborted empty-WID spawn must not record meta"
@@ -480,7 +481,7 @@ test_spawn_isolation_rejects_firstmate_paths() {
       FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$pane" TMUX="fake,1,0" \
       FM_SPAWN_WORKTREE_TIMEOUT=3 \
       PATH="$fakebin:$PATH" \
-      "$ROOT/bin/fm-spawn.sh" "$id" "$project" codex 2>&1
+      "$ROOT/bin/fm-spawn.sh" "$id" "$project" codex --mode no-mistakes --yolo off 2>&1
   }
 
   # Reject: fake pane path resolves to FM_ROOT itself. When the project IS a git
@@ -587,7 +588,7 @@ run_spawn_transient() {
     FM_PROJECTS_OVERRIDE="$home/projects" FM_CONFIG_OVERRIDE="$home/config" \
     FM_SPAWN_NO_GUARD=1 TMUX="fake,1,0" \
     PATH="$fakebin:$PATH" \
-    "$ROOT/bin/fm-spawn.sh" "$id" "$proj" codex 2>&1
+    "$ROOT/bin/fm-spawn.sh" "$id" "$proj" codex --mode no-mistakes --yolo off 2>&1
 }
 
 test_spawn_poll_rejects_transient_cwd() {
@@ -660,7 +661,7 @@ test_spawn_nongit_project_inside_fm_root() {
     FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$fm_root" TMUX="fake,1,0" \
     FM_SPAWN_WORKTREE_TIMEOUT=3 FM_FAKE_TMUX_LOG="$tmuxlog" \
     PATH="$fakebin:$PATH" \
-    "$ROOT/bin/fm-spawn.sh" nested-nongit-p8 "$proj" codex 2>&1); status=$?
+    "$ROOT/bin/fm-spawn.sh" nested-nongit-p8 "$proj" codex --mode no-mistakes --yolo off 2>&1); status=$?
 
   expect_code 1 "$status" "spawn must abort when a non-repo project nested in FM_ROOT would inherit firstmate's repo identity"$'\n'"$out"
   assert_contains "$out" "project directory '$proj' is not a git working-tree root" \
@@ -704,7 +705,7 @@ test_spawn_poll_timeout_knob_validation() {
       FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$wt" TMUX="fake,1,0" \
       FM_SPAWN_WORKTREE_TIMEOUT="$bad" \
       PATH="$fakebin:$PATH" \
-      "$ROOT/bin/fm-spawn.sh" "$id" "$proj" codex 2>&1); status=$?
+      "$ROOT/bin/fm-spawn.sh" "$id" "$proj" codex --mode no-mistakes --yolo off 2>&1); status=$?
 
     expect_code 0 "$status" "FM_SPAWN_WORKTREE_TIMEOUT='$bad' must fall back to the default budget, not collapse the poll loop"$'\n'"$out"
     assert_contains "$out" "ignoring FM_SPAWN_WORKTREE_TIMEOUT='$bad'" \
@@ -723,7 +724,7 @@ test_spawn_poll_timeout_knob_validation() {
     FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$wt" TMUX="fake,1,0" \
     FM_SPAWN_WORKTREE_TIMEOUT=3 \
     PATH="$fakebin:$PATH" \
-    "$ROOT/bin/fm-spawn.sh" knob-ok-r3 "$proj" codex 2>&1); status=$?
+    "$ROOT/bin/fm-spawn.sh" knob-ok-r3 "$proj" codex --mode no-mistakes --yolo off 2>&1); status=$?
   expect_code 0 "$status" "a valid FM_SPAWN_WORKTREE_TIMEOUT should spawn cleanly"$'\n'"$out"
   assert_not_contains "$out" "ignoring FM_SPAWN_WORKTREE_TIMEOUT" \
     "a valid FM_SPAWN_WORKTREE_TIMEOUT was wrongly rejected"
